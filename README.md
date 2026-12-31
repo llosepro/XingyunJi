@@ -12,43 +12,170 @@
 
 日常问答使用 Qwen2.5 3B，复杂问题和部分不确定回答会切换到 DeepSeek-R1 7B。也可在页面手动选择深度思考。模型输出可能有误，实时信息请核对原始来源。
 
-## 在 Windows 上运行
+## 安装前先选一种用法
 
-准备 Python 3.12、Ollama、MySQL 8 和 MySQL 命令行客户端。以下命令在项目根目录的 PowerShell 中执行。
+| 用法 | 要准备什么 | 可以暂时跳过什么 |
+| --- | --- | --- |
+| 先试聊 | Windows、Python 3.12、项目依赖、Ollama、`qwen2.5:3b`、浏览器 | 跳过数据库、建索引和深度模型。仅试日常问答，刷新后记录可能丢失 |
+| 日常使用（推荐） | 试聊环境加 MySQL 8、`deepseek-r1:7b`、`nomic-embed-text` | 不用申请搜索 API 密钥 |
+| 使用自己的知识库 | 日常环境加 UTF-8 文档，放到 `knowledge/` 后建索引 | 不需要单独安装向量数据库 |
 
-### 1. 安装依赖
+**只想先看到聊天页？** 完成第 1、2 步，再到第 3 步只下载日常模型，直接跳到第 6 步。自动模式仍可能把复杂问题转给深度模型，没装该模型时这类请求可能失败。
+
+## Windows 安装步骤
+
+### 1. 准备软件和源码
+
+| 项目 | 安装与检查 |
+| --- | --- |
+| 操作系统和浏览器 | 一键脚本面向 Windows，建议使用 64 位 Windows 10/11 和新版 Edge 或 Chrome。启动器使用 Windows 的 `msvcrt`，不能原样搬到 Linux 或 macOS |
+| [Python for Windows](https://www.python.org/downloads/windows/) | 推荐 3.12 64 位，安装时保留 pip 和 Python 启动器。用 `py -3.12 --version` 确认 |
+| [Ollama for Windows](https://ollama.com/download/windows) | 安装并打开桌面应用。重新打开 PowerShell，执行 `ollama --version` |
+| [MySQL Community Server](https://dev.mysql.com/downloads/mysql/) | 需要保存任务、偏好和记忆时安装 MySQL 8 服务端及命令行客户端 `mysql.exe`。初始化脚本需要本机 root 密码，仅安装 Workbench 不够 |
+| 硬件与磁盘 | 项目没有指定显卡型号。资源有限时先试一个小模型，再根据回答速度、内存、显存和磁盘余量决定是否增加模型。下载后用 `ollama list` 看模型大小，生成回答时用 `ollama ps` 看加载情况 |
+
+浏览器直接加载 HTML、CSS 和 JavaScript，无需安装 Node.js、npm 或 Docker。仓库不包含 Python 虚拟环境、模型权重、数据库密码或个人聊天记录。
+
+在 GitHub 选择 **Code → Download ZIP**，解压后打开含 `requirements.txt` 和 `launcher.py` 的目录，在地址栏输入 `powershell` 并回车。已安装 Git 的用户也可以直接执行下面两行，二选一即可。
+
+```powershell
+git clone https://github.com/llosepro/XingyunJi.git
+cd XingyunJi
+```
+
+### 2. 创建独立 Python 环境
+
+以下命令都在项目根目录执行。直接调用虚拟环境里的 Python，无需激活脚本。
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip check
 ```
 
-### 2. 准备本地模型
+最后一条应显示 `No broken requirements found.`。如果系统找不到 `py`，先用 `python --version` 确认为 3.12，再用 `python -m venv .venv` 替换第一行。项目可以放在任意盘符，保留根目录下的 `.venv` 名称即可。
 
-先启动 Ollama 桌面应用，或在另一个终端运行 `ollama serve`。保持服务运行，再执行下列命令。
+### 3. 下载并检查模型
+
+先打开 Ollama 桌面应用，或在另一个终端运行 `ollama serve`。服务已经运行时无需重复执行。先下载日常模型并做一次独立测试。
 
 ```powershell
 ollama pull qwen2.5:3b
+ollama run qwen2.5:3b "请用一句中文打招呼"
+```
+
+能看到模型回复后，再按需下载深度推理和知识库向量模型。
+
+```powershell
 ollama pull deepseek-r1:7b
 ollama pull nomic-embed-text
 ollama list
 ```
 
-### 3. 配置数据库和知识库
+启动器会核对本机模型清单。缺少日常模型会中止启动，缺少另外两个模型会显示警告。模型清单只说明文件已安装，能否流畅运行还要实际试问。
 
-首次安装请先启动 MySQL。双击 **初始化数据库.bat**，按提示在本机输入 MySQL 管理密码。脚本会创建 `xingyunji` 数据库、设置同名应用账号的密码并写入本机 `db_config.json`。如果已有同名账号，请先检查 `db_init.ps1`，避免改动其他应用的凭据。
+### 4. 开启历史记录与记忆（可选）
+
+1. 确认本机 MySQL 服务已经启动，默认端口为 `3306`。
+2. 新安装时双击 **初始化数据库.bat**，在本机窗口输入 MySQL root 密码。脚本创建 `xingyunji` 数据库和专用账号，保存连接参数到 `db_config.json`，然后建表。
+3. 回到项目根目录验证连接。输出 `True` 表示可以连接。
+
+```powershell
+.\.venv\Scripts\python.exe -c "import db; print(db.ping())"
+```
+
+> **已有数据库时先看这里。** 初始化脚本会重设本机同名应用账号的密码。已有可用配置时不要重复初始化，也不要把 root 密码写入项目。使用现成的 MySQL 实例时，可自行创建 UTF-8 无 BOM 的 `db_config.json`，将下列示例中的占位值换成本机参数。请事先建好数据库，并给专用账号授予该库的建表、更新表结构和读写权限。
+
+```json
+{
+  "host": "127.0.0.1",
+  "port": 3306,
+  "user": "xingyunji",
+  "password": "替换为专用账号的密码",
+  "database": "xingyunji",
+  "charset": "utf8mb4"
+}
+```
+
+### 5. 建立本地知识库（可选）
+
+仓库附带 13 篇计算机基础文档。可增删或替换 `knowledge/` 直属目录下的 UTF-8 文件，支持 `.md`、`.txt`、`.json`、`.csv`、`.py`。不递归读取子目录。PDF、Word 等文件需先自行转为支持的文本格式。
 
 ```powershell
 .\.venv\Scripts\python.exe rag.py index
 ```
 
-仓库附带 13 篇计算机基础知识文档。修改 `knowledge/` 后重新生成索引，私人资料和生成的索引请留在本机。
+看到“索引完成”并生成 `knowledge_index.json` 后即可使用。普通文档修改后重复运行该命令即可。向量服务不可用时仍可尝试关键词检索。索引包含原文片段，请勿公开个人索引。
 
-### 4. 启动和关闭
+### 6. 启动、验证与关闭
 
-双击 **AI助手启动.bat**，打开 [本机聊天页](http://127.0.0.1:8888/)。双击 **关闭AI助手.bat** 可停止本项目管理的后端。独立启动的 Ollama 会保留。启动日志位于 `.xingyun/startup.log`。
+1. 保持 Ollama 运行，双击项目中的 **AI助手启动.bat**。启动器会复用已运行的服务。若服务未启动，它会寻找项目内的 `app/ollama.exe`，GitHub 源码不附带该程序。
+2. 访问 [本机聊天页](http://127.0.0.1:8888/)。先问“你好”，再按已安装的组件测试下面的功能。
+3. 双击 **关闭AI助手.bat** 等待当前回复结束。独立运行的 Ollama 会保留。开发时也可直接执行 `.\.venv\Scripts\python.exe fastapi_server.py`，这种方式在原终端按 Ctrl+C 停止。
 
-仓库不附带 Ollama 程序、模型或 Python 环境。若使用系统安装的 Ollama，请在每次启动助手前确认其服务已运行。也可以单独运行 `.\.venv\Scripts\python.exe fastapi_server.py` 并在终端按 Ctrl+C 停止。
+| 要验证的功能 | 操作与预期结果 |
+| --- | --- |
+| 后端 | 打开 [健康检查](http://127.0.0.1:8888/api/health)，看到 `ok` 为 `true` 和 `service` 为 `xingyunji`。该接口只验证后端 |
+| 深度思考 | 手动选择深度思考并提问，确认有回答且模型标识符合配置 |
+| 历史记录 | 发一条消息，刷新页面后重新打开该任务，确认消息还在 |
+| 知识库 | 选择知识库模式，问“C 和 C++ 的区别是什么”，查看工具调用提示 |
+
+## 哪些组件可以替换
+
+| 组件 | 修改位置 | 更换时需要注意 |
+| --- | --- | --- |
+| 日常模型 | [proxy_server.py](proxy_server.py) 的 `FAST_MODEL` | 先下载新模型，使用 `ollama list` 显示的完整名称。该模型也参与意图判断和记忆整理 |
+| 深度模型 | [proxy_server.py](proxy_server.py) 的 `MODEL` | 需支持 Ollama 聊天接口。不同模型的思考内容格式可能不同，替换后测试手动深度模式与自动重答 |
+| 知识库向量模型 | [rag.py](rag.py) 的 `EMBED_MODEL` | 需兼容当前使用的 `/api/embeddings`，更换后必须重建全部向量。该文件的 `MODEL` 只用于独立命令行问答 |
+| 知识库内容 | [knowledge/](knowledge/) | 可以换成自己的资料，无需重新训练模型。上传前检查 `git status`，避免将私人文档提交到公开仓库 |
+| 名称、语气、句尾 | 页面右上角的“记忆与偏好” | 全局偏好由 MySQL 保存，同一服务的用户共享。任务内的摘要和备注单独设置 |
+| MySQL 主机、端口或账号 | 本机 `db_config.json` | 可更换 MySQL 实例。切换实例不会自动迁移旧数据。改用 SQLite 或 PostgreSQL 还需适配 [db.py](db.py)、表结构和初始化流程 |
+| 搜索渠道 | [search_channels.py](search_channels.py) 和 [proxy_server.py](proxy_server.py) | 免费渠道可直接使用。博查密钥可选，新增渠道需适配标题、链接、摘要等返回字段 |
+| 项目位置 | 项目根目录或 `XINGYUN_HOME` | 可以换盘符。建议给启动和关闭脚本创建桌面快捷方式。跨电脑迁移要重建虚拟环境，另行迁移模型与数据库 |
+| Ollama 或服务端口 | [launcher.py](launcher.py)、[proxy_server.py](proxy_server.py)、[rag.py](rag.py) | 默认 Ollama 端口为 `11434`，网页端口为 `8888`。改网页端口还要同步 FastAPI 跨域白名单、前端备用地址与局域网脚本。其他推理后端需适配模型列表、生成、流式聊天和向量接口 |
+
+### 示例 A：给内存较小的电脑换模型
+
+可先试 [Qwen2.5 1.5B](https://ollama.com/library/qwen2.5:1.5b) 和 [DeepSeek-R1 1.5B](https://ollama.com/library/deepseek-r1:1.5b)。这是可选示例，较小的模型可能影响分类、推理与回答质量。
+
+```powershell
+ollama pull qwen2.5:1.5b
+ollama pull deepseek-r1:1.5b
+ollama list
+```
+
+停止助手，在 `proxy_server.py` 中替换原有的两行，再重新启动。也可以只换其中一个。
+
+```python
+FAST_MODEL = "qwen2.5:1.5b"
+MODEL = "deepseek-r1:1.5b"
+```
+
+如果换成其他模型系列，还要检查 `proxy_server.py` 中的 `model_desc()`、`fastapi_server.py` 的状态提示和 `chat.app.js`、`chat.html` 中的显示文字。仅修改界面文字不会切换实际模型。
+
+### 示例 B：更换向量模型
+
+先停止助手，下载新的向量模型并修改 `rag.py` 的 `EMBED_MODEL`。程序会按文件名和正文复用旧向量，即使新旧模型向量长度相同，也应先备份旧索引，再全量重建。
+
+```powershell
+if (Test-Path .\knowledge_index.json) {
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    Rename-Item -LiteralPath .\knowledge_index.json -NewName "knowledge_index.$stamp.bak"
+}
+.\.venv\Scripts\python.exe rag.py index
+```
+
+如果重建失败，先恢复原来的模型配置，再把备份恢复为 `knowledge_index.json`。仅更换日常或深度模型时无需重建索引。
+
+## 常见问题
+
+| 现象 | 排查方法 |
+| --- | --- |
+| 双击后提示找不到 Python | 确认已解压源码，并存在 `.venv\Scripts\python.exe`。换电脑后回到第 2 步重新安装 |
+| 找不到 `app/ollama.exe` 或无法读取模型列表 | 先启动系统安装的 Ollama，执行 `ollama list`。检查 [模型列表接口](http://127.0.0.1:11434/api/tags) 是否可用 |
+| 找不到 `mysql.exe` | 确认安装了 MySQL 命令行客户端，将其 `bin` 目录加入 PATH，重开终端执行 `mysql --version` |
+| 页面提示数据库不可用 | 检查 MySQL 服务和本机配置，执行第 4 步的连接测试。避免反复初始化 |
+| 网页打不开或端口被占用 | 查看 `.xingyun/startup.log` 和健康检查结果。若已有手动启动的后端，在原终端停止后再使用一键脚本 |
 
 ## 网络与隐私
 
