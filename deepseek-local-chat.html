@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DeepSeek R1 · 本地助手</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: #f5f6f8;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    background: #fff;
+    padding: 14px 24px;
+    border-bottom: 1px solid #e8e8e8;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+  }
+  header .logo {
+    width: 36px; height: 36px;
+    background: linear-gradient(135deg, #667eea, #764ba2);
+    border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 700; font-size: 14px;
+  }
+  header h1 { font-size: 17px; color: #1a1a1a; }
+  .model-switch {
+    margin-left: auto;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .model-switch button {
+    padding: 6px 14px;
+    border-radius: 8px;
+    border: 1px solid #d9d9d9;
+    background: #fff;
+    cursor: pointer;
+    font-size: 13px;
+    transition: all 0.2s;
+  }
+  .model-switch button.active {
+    background: #764ba2;
+    color: #fff;
+    border-color: #764ba2;
+  }
+  #api-key-box {
+    margin-left: 8px;
+    display: none;
+  }
+  #api-key-box input {
+    padding: 6px 10px;
+    border: 1px solid #d9d9d9;
+    border-radius: 8px;
+    font-size: 12px;
+    width: 200px;
+    outline: none;
+  }
+  #chat {
+    flex: 1;
+    overflow-y: auto;
+    padding: 24px;
+    max-width: 900px;
+    width: 100%;
+    margin: 0 auto;
+  }
+  .msg { margin-bottom: 18px; display: flex; gap: 12px; }
+  .msg.user { flex-direction: row-reverse; }
+  .avatar {
+    width: 36px; height: 36px; border-radius: 50%;
+    flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 600; color: #fff;
+  }
+  .msg.assistant .avatar { background: #764ba2; }
+  .msg.user .avatar { background: #1890ff; }
+  .bubble {
+    max-width: 70%;
+    padding: 12px 16px;
+    border-radius: 12px;
+    line-height: 1.6;
+    font-size: 15px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .msg.assistant .bubble { background: #fff; color: #1a1a1a; border: 1px solid #eee; }
+  .msg.user .bubble { background: #1890ff; color: #fff; }
+  .think-block {
+    color: #999; font-size: 13px;
+    border-left: 3px solid #d9d9d9;
+    padding-left: 10px; margin: 6px 0;
+    font-style: italic;
+    white-space: pre-wrap;
+  }
+  .loading-dots::after {
+    content: '';
+    animation: dots 1.5s steps(4, end) infinite;
+  }
+  @keyframes dots {
+    0% { content: ''; }
+    25% { content: '.'; }
+    50% { content: '..'; }
+    75% { content: '...'; }
+  }
+  #input-area {
+    background: #fff;
+    padding: 16px 24px;
+    border-top: 1px solid #e8e8e8;
+  }
+  #input-wrap {
+    max-width: 900px; margin: 0 auto;
+    display: flex; gap: 10px;
+    align-items: flex-end;
+  }
+  #input {
+    flex: 1;
+    border: 1px solid #d9d9d9;
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-size: 15px;
+    resize: none;
+    max-height: 150px;
+    outline: none;
+    font-family: inherit;
+    line-height: 1.5;
+  }
+  #input:focus { border-color: #764ba2; }
+  #send {
+    background: linear-gradient(135deg, #667eea, #764ba2);
+    color: #fff;
+    border: none;
+    border-radius: 12px;
+    padding: 12px 22px;
+    font-size: 15px;
+    cursor: pointer;
+    font-weight: 600;
+    transition: opacity 0.2s;
+  }
+  #send:disabled { opacity: 0.5; cursor: not-allowed; }
+  .empty {
+    text-align: center;
+    color: #bbb;
+    margin-top: 80px;
+  }
+  .empty h2 { font-size: 22px; margin-bottom: 8px; color: #999; }
+  .empty p { font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">AI</div>
+  <h1>本地 + 云端 AI 助手</h1>
+  <div class="model-switch">
+    <button id="btn-local" class="active" onclick="switchModel('local')">本地 DeepSeek</button>
+    <button id="btn-cloud" onclick="switchModel('cloud')">云端 LongCat</button>
+    <div id="api-key-box">
+      <input type="password" id="longcat-key" placeholder="LongCat API Key">
+    </div>
+  </div>
+</header>
+
+<div id="chat">
+  <div class="empty" id="empty-state">
+    <h2>你好，我是 AI 助手</h2>
+    <p>左上角可切换本地/云端模型。输入问题开始对话～</p>
+  </div>
+</div>
+
+<div id="input-area">
+  <div id="input-wrap">
+    <textarea id="input" rows="1" placeholder="输入消息，Enter 发送..."></textarea>
+    <button id="send">发送</button>
+  </div>
+</div>
+
+<script>
+const chat = document.getElementById('chat');
+const input = document.getElementById('input');
+const sendBtn = document.getElementById('send');
+const emptyState = document.getElementById('empty-state');
+let currentModel = 'local'; // 'local' or 'cloud'
+
+
+// 旧版独立页面在本机与云端接口之间切换。
+function switchModel(mode) {
+  currentModel = mode;
+  document.getElementById('btn-local').classList.toggle('active', mode === 'local');
+  document.getElementById('btn-cloud').classList.toggle('active', mode === 'cloud');
+  document.getElementById('api-key-box').style.display = mode === 'cloud' ? 'inline-block' : 'none';
+  input.focus();
+}
+
+// 创建用户或助手气泡，供后续增量更新。
+function addMsg(role, text) {
+  if (emptyState) emptyState.remove();
+  const div = document.createElement('div');
+  div.className = 'msg ' + role;
+  const avatar = document.createElement('div');
+  avatar.className = 'avatar';
+  avatar.textContent = role === 'user' ? '我' : 'AI';
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+  bubble.textContent = text;
+  div.appendChild(avatar);
+  div.appendChild(bubble);
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+  return bubble;
+}
+
+// 从模型文本中分离思考标签和回答正文。
+function parseThink(fullText) {
+  const thinkMatch = fullText.match(/<think>([\s\S]*?)<\/think>/);
+  if (thinkMatch) {
+    return { think: thinkMatch[1].trim(), answer: fullText.replace(thinkMatch[0], '').trim() };
+  }
+  return { think: '', answer: fullText };
+}
+
+// 用最新收到的文本重新绘制当前气泡。
+function renderBubble(bubble, fullText) {
+  const { think, answer } = parseThink(fullText);
+  bubble.innerHTML = '';
+  if (think) {
+    const thinkDiv = document.createElement('div');
+    thinkDiv.className = 'think-block';
+    thinkDiv.textContent = '💭 ' + think;
+    bubble.appendChild(thinkDiv);
+  }
+  if (answer) {
+    const answerDiv = document.createElement('div');
+    answerDiv.textContent = answer;
+    bubble.appendChild(answerDiv);
+  }
+}
+
+// ============ 本地 Ollama ============
+// 读取本机 Ollama 逐行返回的 JSON 数据。
+async function sendLocal(prompt, aiBubble) {
+  const resp = await fetch('http://localhost:11434/api/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: 'deepseek-r1:7b',
+      prompt: prompt,
+      stream: true
+    })
+  });
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let fullText = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const chunk = decoder.decode(value, { stream: true });
+    const lines = chunk.split('\n').filter(l => l.trim());
+    for (const line of lines) {
+      try {
+        const data = JSON.parse(line);
+        if (data.response) {
+          fullText += data.response;
+          renderBubble(aiBubble, fullText);
+          chat.scrollTop = chat.scrollHeight;
+        }
+      } catch (e) {}
+    }
+  }
+  return fullText;
+}
+
+// ============ 云端 LongCat (OpenAI 格式) ============
+// 从输入框获取凭据，再解析云端流式接口的增量回答。
+async function sendCloud(prompt, aiBubble) {
+  const apiKey = document.getElementById('longcat-key').value.trim();
+  if (!apiKey) {
+    aiBubble.textContent = '请先在右上角填入 LongCat API Key';
+    return;
+  }
+
+  const resp = await fetch('https://api.longcat.chat/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + apiKey
+    },
+    body: JSON.stringify({
+      model: 'LongCat-2.5-Preview',
+      messages: [{ role: 'user', content: prompt }],
+      stream: true
+    })
+  });
+
+  if (!resp.ok) {
+    const err = await resp.text();
+    aiBubble.textContent = '云端 API 错误: ' + err;
+    return;
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let fullText = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const chunk = decoder.decode(value, { stream: true });
+    const lines = chunk.split('\n').filter(l => l.trim().startsWith('data: '));
+    for (const line of lines) {
+      const jsonStr = line.replace('data: ', '').trim();
+      if (jsonStr === '[DONE]') break;
+      try {
+        const data = JSON.parse(jsonStr);
+        const delta = data.choices?.[0]?.delta?.content;
+        if (delta) {
+          fullText += delta;
+          aiBubble.textContent = fullText;
+          chat.scrollTop = chat.scrollHeight;
+        }
+      } catch (e) {}
+    }
+  }
+  return fullText;
+}
+
+// 根据当前选项分发请求，并在完成后恢复输入状态。
+async function send() {
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  input.style.height = 'auto';
+  sendBtn.disabled = true;
+
+  addMsg('user', text);
+  const aiBubble = addMsg('assistant', '');
+  aiBubble.textContent = '正在思考<span class="loading-dots"></span>';
+
+  try {
+    if (currentModel === 'local') {
+      await sendLocal(text, aiBubble);
+    } else {
+      await sendCloud(text, aiBubble);
+    }
+  } catch (e) {
+    aiBubble.textContent = '出错了：' + e.message;
+  } finally {
+    sendBtn.disabled = false;
+    input.focus();
+  }
+}
+
+sendBtn.addEventListener('click', send);
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    send();
+  }
+});
+input.addEventListener('input', () => {
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 150) + 'px';
+});
+</script>
+</body>
+</html>
