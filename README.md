@@ -76,3 +76,7 @@ ollama list
 ```powershell
 .\.venv\Scripts\python.exe -B -m unittest discover -q
 ```
+
+## 开源许可
+
+星云纪采用 [MIT 许可证](LICENSE)。Copyright © 2027 llosepro.
