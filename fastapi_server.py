@@ -30,6 +30,9 @@ import agent
 import search_agent
 import intent_router
 import emotion
+import dialog_context
+import answer_review
+import long_memory
 import memory
 import reply_logic as replies
 import proxy_server as core  # noqa: E402
@@ -265,8 +268,15 @@ async def api_conversation_get(cid: str):
         if not conv:
             raise HTTPException(status_code=404, detail="会话不存在")
         msgs = await run_in_threadpool(d.list_messages, cid)
-        turns = [{"user": m["content"], "created_at": m.get("created_at")} for m in msgs[-12:]
-                 if m["role"] == "user" and not memory.is_control(m["content"])]
+        # 与实时对话使用同样的问答对。跳过控制命令时一并跳过对应的助手回复。
+        turns = []
+        for i, m in enumerate(msgs):
+            if m["role"] != "user" or memory.is_control(m["content"]):
+                continue
+            following = msgs[i+1] if i+1 < len(msgs) else {}
+            answer = following.get("content") if following.get("role") == "assistant" else ""
+            turns.append({"user": m["content"], "created_at": m.get("created_at"),
+                          "ai": (answer or "").split(search_agent.FOOTER, 1)[0]})
         return {"conversation": conv, "messages": msgs, "mood": emotion.mood(turns, "").label}
     except HTTPException:
         raise
@@ -278,7 +288,7 @@ async def api_conversation_get(cid: str):
 @app.get("/api/preferences")
 def preferences_get():
     profile, _ = _db().read_personality("")
-    return profile
+    return {k: v for k, v in profile.items() if k not in long_memory.LABELS}
 
 
 @app.put("/api/preferences")
@@ -514,26 +524,67 @@ async def api_chat_stream(request: Request):
             if change:
                 local.apply(change)
                 prefs = memory.effective(local, defaults)
+            history = dialog_context.window(history, question)
+            context = dialog_context.analyze(question, history)
             mood = emotion.mood(history, question)
+            # 已确认的算式错误直接更正，语气有歧义时只交给本地模型复核。
+            correction = (agent.tools.recheck_expression(history, mismatch_only=True)
+                          if mode == "auto" and mood.event == "correction" else None)
+            if mode in ("auto", "local") and mood.event in ("irony", "ambiguous"):
+                context = dialog_context.Context("review" if mood.event == "irony" else "reaction",
+                                                 mood.hint())
+            context_hint = context.hint if mode in ("auto", "local") else ""
             tone = memory.style(defaults, feedback or history)
-            if action:
-                command = action.answer if defaults_ready else "全局偏好暂时无法读写，请检查数据库连接和建表权限。"
+            if correction:
+                command = "云云刚才算错了，重新核算是 " + agent.tools.calculate(correction).answer
+                tool_info = {"name": "calculator", "label": agent.LABELS["calculator"], "ok": True}
+            elif action:
+                command = action.answer if defaults_ready else "全局偏好或长期记忆暂时无法读写，请检查数据库连接和建表权限。"
             else:
                 command = replies.acknowledge(change, prefs, history, question)
                 if command is None:
                     command = mood.reply(prefs, history, question)
+                if command is None and mode == "auto":
+                    command = mood.followup(prefs, history, question)
+                if command is None and mode == "auto" and context.kind == "defer":
+                    command = "好，先放一放，云云不催你选" if mood.last_event == "support" else "好，那先不定了"
+            review = (answer_review.prepare(history, question)
+                      if command is None and mode in ("auto", "local")
+                      and context.kind == "review" and mood.event != "irony" else None)
+            if review and review.expression:
+                yield sse_frame({"type": "status", "content": "正在按原始算式重新计算…"})
+                checked = agent.tools.calculate(review.expression)
+                command = review.arithmetic(checked)
+                tool_info = {"name": "calculator", "label": "计算器复核", "ok": checked.ok}
             if mood.event == "support" and style:
                 style += mood.hint()
             elif command is None and style and mood.hint() and defaults.get("tone") != "严谨":
                 style += mood.hint()
             if command is None:
                 yield sse_frame({"type": "status", "content": "正在判断问题难度和所需资料…"})
-                plan = intent_router.plan(mode, data, question or prompt, style)
+                plan = intent_router.plan(mode, data, question or prompt, style, context=context)
                 use_model = plan.model
                 if plan.source == "clarify":
                     command = plan.query
                 elif plan.source == "direct":
                     current = (question or prompt) if "history" in data else prompt
+                    if context_hint:
+                        current = context.prompt(current, history)
+                        if mood.event == "irony":
+                            current += "\n对照上一轮用户要求，直接修正不合要求的内容。最多两句，不评价用户的语气，不重新问需求。"
+                        elif context.kind == "reaction":
+                            current += "\n结合上轮具体内容接一句话，不猜对方的心情，不重新问需求。"
+                        if context.kind == "accept":
+                            style = context.hint
+                        elif context.kind in ("select", "continue", "review", "number"):
+                            style = ""
+                    if review:
+                        current = review.prompt()
+                        if review.repeated and core.allow_retry(data, use_model):
+                            use_model = core.MODEL
+                        if review.references:
+                            tool_info = {"name": "knowledge", "label": "知识库复核", "ok": True}
+                        yield sse_frame({"type": "status", "content": "正在对照原题复核上次回答…"})
                 else:
                     style = ""
                     label = agent.LABELS[plan.source]
@@ -559,7 +610,10 @@ async def api_chat_stream(request: Request):
                         command = result.answer
                     else:
                         current = result.prompt
-                        if plan.query != (question or prompt):
+                        if context.example and mode == "auto" and plan.source == "knowledge":
+                            current += "\n" + context.prompt(question, history)
+                            style = context.hint + "把资料中的定义作为约束，明确说出每一步的顺序或终止条件。"
+                        elif plan.query != (question or prompt):
                             current += "\n本轮原话：" + (question or prompt)
             if command is not None:
                 answer_parts.append(command)
@@ -568,13 +622,24 @@ async def api_chat_stream(request: Request):
                     style = ""
 
                 # 两次尝试复用同一份用户上下文和检索结果，不把轻量模型的草稿发给 R1。
-                retry_allowed = core.allow_retry(data, use_model)
+                tone_only = (plan.source == "direct" and mode == "auto"
+                             and (context.kind == "reaction" or mood.event == "irony")
+                             and not (history and core.DEEP_CODE_RE.search(history[-1].get("user") or "")))
+                retry_allowed = core.allow_retry(data, use_model) and not tone_only
+                background = (long_memory.recall(review.question if review else question, defaults)
+                              if plan.source in ("direct", "knowledge") else "")
                 def generate(model, retry=False):
                     messages = replies.messages_for(
                         core.model_desc(model), prefs.prompt((tone + "\n" + body).strip()),
-                        (conv.get("summary") if conv else data.get("summary")) or "",
+                        "" if context.kind == "switch" else (conv.get("summary") if conv else data.get("summary")) or "",
                         history, current, style,
                     )
+                    if background:
+                        messages[-1]["content"] += background
+                    if review:
+                        messages[0]["content"] += "\n独立复核原题，直接给出结论和简短依据，严格遵守原题格式。不展示思考过程。"
+                        if retry:
+                            messages[0]["content"] += "\n本次需避免的问题：" + problem
                     if retry:
                         messages[0]["content"] += (
                             "\n请独立分析原问题再回答。缺少必要条件就具体询问，无法核实时说明局限，"
@@ -585,6 +650,8 @@ async def api_chat_stream(request: Request):
                             "\n如果确实不知道答案、没理解问题或不知道怎样回答，只输出 [[NEED_R1]]。"
                             "能回答就正常回答；引用、翻译和必要的安全拒绝不使用该标记。"
                         )
+                    if context_hint and plan.source == "direct":
+                        messages[0]["content"] += "\n" + context_hint
                     pieces = replies.chat_chunks(OLLAMA_URL.rsplit("/", 1)[0] + "/chat",
                                                   messages, model, None if model == core.MODEL else "30m")
                     try:
@@ -626,6 +693,24 @@ async def api_chat_stream(request: Request):
                         chunks = [("answer", search_agent.excerpts(evidence))]
                     else:
                         chunks = draft
+                elif review:
+                    # 复核完成再发给前端，废弃的草稿不进入会话历史。
+                    def check_review(stream):
+                        try:
+                            text = "".join(t for k, t in stream if k == "answer").strip()
+                        except (OSError, ValueError, RuntimeError):
+                            return "", "生成中断"
+                        return text, review.issue(text)
+                    draft, problem = check_review(chunks)
+                    if retry_allowed and (problem or replies.needs_deep(draft, review.question)):
+                        problem = problem or "未能核实结论"
+                        use_model = core.MODEL
+                        yield sse_frame({"type": "status", "content": "正在用 DeepSeek R1 独立复核原题…"})
+                        draft, problem = check_review(generate(use_model, retry=True))
+                    if problem:
+                        use_model = None
+                        draft = "云云这次没能可靠核实原答案，暂时不能判断它是否正确。"
+                    chunks = [("answer", draft)]
                 elif retry_allowed:
                     checked = replies.probe_fast(chunks, question or prompt)
                     if checked is None:
@@ -635,6 +720,9 @@ async def api_chat_stream(request: Request):
                         chunks = generate(use_model, retry=True)
                     else:
                         chunks = checked
+                if context_hint and plan.source == "direct" and (
+                        mood.event in ("irony", "ambiguous") or context.kind == "reaction"):
+                    chunks = emotion.guard_feedback(chunks, mood.event)
                 # 摘录属于来源原文，不能套用云云的自称和句尾偏好。
                 if not excerpt_only:
                     chunks = replies.decorated_chunks(replies.self_named_chunks(chunks, question or prompt), prefs)
@@ -671,7 +759,7 @@ async def api_chat_stream(request: Request):
                     print(f"[DB] 对话落库失败（不影响本次回答）: {_e}")
 
             if action and action.updates and defaults_ready and not saved:
-                final_answer = "全局设置保存失败，原来的偏好没有更改。"
+                final_answer = "全局设置或长期记忆保存失败，原有内容没有更改。"
             if command is not None:
                 yield sse_frame({"type": "token", "content": final_answer})
             yield sse_frame(

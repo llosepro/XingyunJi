@@ -1,8 +1,9 @@
-"""跨任务只共享用户明确保存的称呼、句尾和语气。不共享任务摘要及聊天原文。"""
+"""跨任务共享明确保存的长期资料与称呼、句尾和语气。不共享任务摘要及聊天原文。"""
 from dataclasses import dataclass
 import re
 
 import reply_logic as replies
+import long_memory
 
 _PREFIX = re.compile(r"^(?:请|麻烦)?(?:记住[，, ]*)?(?:以后|今后)?(?:在)?(?:所有|全部|每个|每一个)(?:的)?(?:新)?(?:任务|对话|会话|聊天)(?:中|里)?(?:都)?[，,：: ]*|^(?:全局设置|全局记住|跨任务记住|全局偏好)[，,：: ]*")
 _SHOW = re.compile(r"(?:查看|显示|列出|看看)?(?:我的)?(?:跨任务|全局)(?:偏好|设置|记忆)(?:有哪些|是什么)?")
@@ -24,6 +25,8 @@ class Action:
 
 
 def is_control(q):
+    if long_memory.parse(q):
+        return True
     q = q.strip().rstrip("。！!？?")
     return bool(_PREFIX.match(q) or _SHOW.fullmatch(q) or _CLEAR.fullmatch(q))
 
@@ -40,6 +43,9 @@ def describe(profile):
 
 
 def control(q, profile):
+    operation = long_memory.parse(q, profile)
+    if operation:
+        return Action(*long_memory.handle(operation, profile))
     q = q.strip().rstrip("。！!？?")
     if _SHOW.fullmatch(q):
         return Action("全局偏好（本机所有任务共用）\n" + describe(profile))

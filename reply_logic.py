@@ -3,6 +3,8 @@ from dataclasses import dataclass
 import json
 import re
 import urllib.request
+import dialog_context
+from dialog_context import challenge, dry_reaction
 
 
 _ENDING = "固定回复结尾："
@@ -377,6 +379,12 @@ _REACTION = re.compile(
 )
 
 
+# 短反馈不独立改写成新问题，保留原话和上下文供模型核对。
+def context_hint(q, history):
+    """兼容旧调用方。主对话直接复用语境分析结果。"""
+    return dialog_context.analyze(q, dialog_context.window(history, q)).hint
+
+
 # 识别分享、问候、告别等语境，给模型短提示，不预先写死回答。
 def casual_style(text):
     """识别简短社交对话，具体措辞交给模型结合上文生成。"""
@@ -385,7 +393,9 @@ def casual_style(text):
         return ""
     if _CRITICISM.fullmatch(q):
         return "对方在吐槽你。用一句口语轻轻表达委屈，别重复问候或要求安慰。"
-    if re.fullmatch(r"我(?:好|真|太|怎么这么|是不是很)(?:笨|傻|蠢)[了啊呀吧。！？!?…]*", q):
+    if re.fullmatch(r"(?:他|她|别人|同学|朋友|有人)(?:说我|骂我|叫我)(?:好|真|很|是个)?(?:笨蛋?|傻子?|蠢|白痴)[了啊。！!？?…]*", q):
+        return "用户被别人说了难听的话。回应用户的感受，别把转述当作在骂云云。"
+    if re.fullmatch(r"我(?:好|很|有点|真|太|怎么这么|是不是很)(?:笨|傻|蠢)[了啊呀吧。！？!?…]*", q):
         return "对方在自责。温和地接住情绪，别跟着贬低对方，也别把话当成在骂你。"
     if re.search(r"晚安|拜拜|再见|我去睡|先睡了|先走了|回头聊|不聊了", q):
         return "轻轻收尾，一句话就好，别追问或另起话题。"

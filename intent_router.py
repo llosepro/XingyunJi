@@ -4,6 +4,7 @@ import re
 import urllib.request
 from dataclasses import dataclass
 
+import dialog_context
 import assistant_tools
 import proxy_server as core
 import reply_logic as replies
@@ -74,9 +75,13 @@ def _topic(history):
         q = str(turn.get("user") or "").strip()
         if not q or _BARE.fullmatch(q):
             continue
+        if dialog_context.challenge(q) or dialog_context.dry_reaction(q):
+            continue
         if (_PRIVATE.search(q) or _MEMORY.search(q) or _NO_WEB.search(q) or len(q) > 150 or "\n" in q
                 or replies.preference_command(q) or replies.casual_style(q)):
             topic = ""
+        elif _KNOW.search(q) and not _LIVE.search(q):
+            topic = q
         elif topic and _FOLLOW.fullmatch(q) and _LIVE.search(topic):
             topic = _query(q, topic)[:160]
         else:
@@ -119,9 +124,11 @@ def _local_tool(q, history=()):
     return None
 
 
-def plan(mode, data, question, style=""):
+def plan(mode, data, question, style="", *, context=None):
     q = question.strip()
-    history = data.get("history") or []
+    history = dialog_context.window(data.get("history") or [], q)
+    data = dict(data, history=history)
+    context = context or dialog_context.analyze(q, history)
     model = core.route_by_rules(mode, data)
     ambiguous = model is None
     model = model or core.FAST_MODEL
@@ -129,11 +136,35 @@ def plan(mode, data, question, style=""):
         local = _local_tool(q, history)
         if local:
             return Plan(local[0], model, local[1])
+    if mode in ("auto", "local") and context.kind and context.kind != "switch":
+        if context.clarification:
+            return Plan("clarify", model, context.clarification)
+        if context.kind == "decline":
+            return Plan("clarify", model, "好，那就先不讲了。")
+        # 先核算上轮用户提供的算式，不从模型输出中拼接算式，也不把短反馈交给联网分类器。
+        last = history[-1] if history else {}
+        previous = last.get("user") or ""
+        if (mode == "auto" and context.example and len(previous) < 100
+                and not _PRIVATE.search(previous) and not re.search("不用知识库|不要查|别查", previous)):
+            subject = re.sub(r"^(?:请|帮我|介绍一下|讲讲|什么是|解释一下|说说)+", "", previous).rstrip("？?。")
+            if _KNOW.search(subject) or subject in ("栈", "队列", "图", "树"):
+                return Plan("knowledge", model, subject)
+        if context.kind in ("review", "reaction") and not re.search("意思|说什么|说啥|答非所问", q):
+            expr = assistant_tools.recheck_expression(history, mismatch_only=context.kind == "reaction")
+            if expr:
+                return Plan("calculator", model, expr)
+        if (context.kind in ("review", "continue", "select", "accept") and core.allow_retry(data, model)
+                and (last.get("model") == core.MODEL or core.DEEP_CODE_RE.search(previous))):
+            model = core.MODEL
+        return Plan("direct", model)
     private = bool(_PRIVATE.search(q) or len(q) > 300 or "\n" in q)
     offline = bool(_NO_WEB.search(q) or _MEMORY.search(q))
     bare = bool(_BARE.fullmatch(q))
     explicit = mode == "search" or bare or bool(_WEB.search(q))
     topic = _topic(history)
+    if (mode == "auto" and not explicit and not private and not offline and "天气" in topic
+            and _FOLLOW.fullmatch(q) and _KNOW.search(q) and not _LIVE.search(q)):
+        return Plan("knowledge", model, q)
     follow = bool(topic and (_FOLLOW.fullmatch(q) or bare))
     live = bool(_LIVE.search(q) or (follow and _LIVE.search(topic)))
     if mode == "rag" or re.search(r"查(?:一下)?(?:本地)?知识库|只用知识库", q):

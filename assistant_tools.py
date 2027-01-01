@@ -90,6 +90,38 @@ def follow_expression(text, history):
     return None
 
 
+def compare_result(answer, checked):
+    """仅比较能明确辨认的单一结果。含多个结论、单位或近似值时不做对错断言。"""
+    if not checked.ok:
+        return None
+    number = r"(-?\d{1,320}(?:\.\d{1,80}|/\d{1,320})?)"
+    text = answer.strip().replace("**", "")
+    values = re.findall(r"(?:等于|结果是|答案是|[=＝])\s*" + number +
+                        r"(?=\s*(?:[。!！喵]|$|≈))", text)
+    if not values:
+        values = re.findall(r"^" + number + r"[。!！喵 ]*$", text)
+    if len(values) != 1:
+        return None
+    expected = checked.answer.split(" = ")[-1].split(" ≈ ")[0]
+    try:
+        return Fraction(expected) == Fraction(values[0])
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def recheck_expression(history, *, mismatch_only=False):
+    """从上轮用户输入还原算式。对含糊的反馈只在能确认上次结果有误时纠正。"""
+    if not history:
+        return None
+    previous = history[-1].get("user") or ""
+    expr = expression(previous) or follow_expression(previous, history[:-1])
+    if not expr or not mismatch_only:
+        return expr
+    checked = calculate(expr)
+    answer = history[-1].get("ai") or ""
+    return expr if compare_result(answer, checked) is False else None
+
+
 def calculate(expr):
     """用有理数运算避免浮点误差。每一步都限制位数，避免嵌套乘方耗尽内存。"""
     def visit(node):
