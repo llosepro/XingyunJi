@@ -462,8 +462,10 @@ def messages_for(model, note, summary, history, current, style=""):
 
 
 # 按行读取 Ollama 的 JSON 流，把独立思考字段转换成分隔标签供后端解析。
-def chat_chunks(url, messages, model, keep_alive):
+def chat_chunks(url, messages, model, keep_alive, *, context=0, stats=None):
     payload = {"model": model, "messages": messages, "stream": True}
+    if context:
+        payload["options"] = {"num_ctx": context}
     if keep_alive:
         payload["keep_alive"] = keep_alive
     req = urllib.request.Request(url, data=json.dumps(payload).encode(),
@@ -488,5 +490,8 @@ def chat_chunks(url, messages, model, keep_alive):
             if msg.get("content"):
                 yield msg["content"]
             if obj.get("done"):
+                if stats is not None and obj.get("eval_duration", 0) > 0:
+                    stats.update(tokens=obj.get("eval_count", 0),
+                                 speed=round(obj.get("eval_count", 0)*1e9/obj["eval_duration"], 1))
                 return
     raise RuntimeError("模型连接提前断开，回答未完成")

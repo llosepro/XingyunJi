@@ -115,8 +115,9 @@
     <!-- 按钮切换自动、深度和日常知识库模式。 -->
     <div class="model-switch">
       <button id="btn-auto" class="active" onclick="switchMode('auto')">自动模式</button>
-      <button id="btn-local" onclick="switchMode('local')" title="代码、报错、算法等难题使用 deepseek-r1 深度推理，速度较慢">深度思考 R1</button>
+      <button id="btn-local" onclick="switchMode('local')" title="使用配置的深度模型">深度思考</button>
       <button id="btn-rag" onclick="switchMode('rag')">知识库</button>
+      <button id="btn-models" type="button">模型管理</button>
       <button class="clear-btn" onclick="clearChat()">清空</button>
     </div>
   </header>
@@ -187,6 +188,23 @@
   </div>
 </template>
 <!-- 页面结构创建完成后再运行脚本，确保能获取以上元素。 -->
+<dialog id="modelPanel" aria-labelledby="modelTitle">
+  <div class="mm-row"><strong id="modelTitle">模型管理</strong><button id="mm-close" aria-label="关闭">关闭</button></div>
+  <p id="mm-status" role="status"></p>
+  <section id="mm-data" hidden>
+    <div class="mm-box"><b>本机资源</b><div id="mm-hw"></div><div id="mm-running"></div></div>
+    <div class="mm-row"><b>聊天模型</b><button id="mm-apply">填入推荐配置</button></div>
+    <div id="mm-tip"></div>
+    <div class="mm-grid">
+      <label>日常问答<select id="mm-fast"></select></label>
+      <label>深度思考<select id="mm-deep"></select></label>
+      <label>上下文长度（tokens）<select id="mm-context"><option value="0">Ollama 默认</option><option>2048</option><option>4096</option><option>8192</option><option>16384</option><option>32768</option></select></label>
+      <label>空闲后释放<select id="mm-keep"><option value="auto">自动（日常 5 分钟，深度 1 分钟）</option><option value="0s">立即</option><option value="5m">5 分钟</option><option value="30m">30 分钟</option></select></label>
+    </div>
+    <p>设置对本机服务的所有任务生效。下一轮按需加载模型。上下文越长，内存占用通常越高。</p>
+  </section>
+  <div class="mm-row"><button id="mm-refresh">刷新状态</button><button id="mm-save" disabled>保存设置</button></div>
+</dialog>
 <script src="chat.app.js"></script>
 </body>
 </html>

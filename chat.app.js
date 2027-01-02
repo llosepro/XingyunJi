@@ -460,7 +460,7 @@ function setMood(value, stamp = Date.now()) {
 }
 
 function activity(text = '') {
-  const hint = {auto:'自动选择模型', local:'DeepSeek R1 · 深度思考', rag:'优先检索本地知识库'};
+  const hint = {auto:'自动选择模型', local:'深度思考模式', rag:'优先检索本地知识库'};
   ui('activity').textContent = text || hint[mode];
   ui('activity').classList.toggle('busy', !!text);
 }
@@ -608,7 +608,7 @@ async function clearChat() {
 }
 
 // 在气泡底部显示实际生成模型，旧记录缺少模型时不猜测。
-function showReplyModel(bubble, model) {
+function showReplyModel(bubble, model, metrics) {
   if (!model) return;
   const label = document.createElement('div');
   label.className = 'reply-model';
@@ -616,6 +616,7 @@ function showReplyModel(bubble, model) {
     'deepseek-r1:7b': 'DeepSeek-R1 · 7B',
     'qwen2.5:3b': 'Qwen2.5 · 3B'
   })[model] || model;
+  if (metrics?.speed) label.textContent += ' · ' + metrics.speed + ' tokens/s';
   label.title = '本条回复使用的模型';
   bubble.appendChild(label);
 }
@@ -828,7 +829,7 @@ async function send() {
   // 首次收到思考片段时创建折叠区域，后续内容追加到同一个节点。
   const ensureThink = () => {
     if (thinkBox) return;
-    activity('DeepSeek R1 · 正在思考…');
+    activity('模型正在思考…');
     clearLoading();
     if (statusEl) { statusEl.remove(); statusEl = null; }
     thinkBox = document.createElement('details');
@@ -878,7 +879,7 @@ async function send() {
     const reader = resp.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
-    let doneAnswer = null, replyModel = null, usedTool = null, replyMood = null;
+    let metrics = null, doneAnswer = null, replyModel = null, usedTool = null, replyMood = null;
 
     while (true) {
       // 从网络读取字节块，缓冲到完整的 SSE 帧后再解析事件。
@@ -913,6 +914,7 @@ async function send() {
           usedTool = evt.tool;
           replyMood = evt.mood;
           replyModel = evt.model || null;
+          metrics = evt.performance;
           if (evt.saved === false && doneAnswer) toast('本轮未保存到数据库，刷新后可能丢失');
           if (typeof evt.persona_note === 'string') {
             personaNote = evt.persona_note;
@@ -941,7 +943,7 @@ async function send() {
       if (usedTool && usedTool.label) {
         const badge = document.createElement('div');
         badge.className = 'reply-model';
-        badge.textContent = usedTool.attempts
+        badge.textContent = usedTool.name === 'planner' ? (usedTool.ok ? '分步任务 · 本轮已完成' : '分步任务 · 已暂停') : usedTool.attempts
           ? '联网搜索 ' + usedTool.attempts + ' 次 · ' + usedTool.sources + ' 条资料'
             + (usedTool.articles ? ' · 已读 ' + usedTool.articles + ' 篇正文' : '')
             + (usedTool.providers?.length ? ' · ' + usedTool.providers.join(' / ') : '')
@@ -952,7 +954,7 @@ async function send() {
         aiBubble.title = '云云的心情 · ' + replyMood;
       }
       setMood(replyMood);
-      showReplyModel(aiBubble, replyModel);
+      showReplyModel(aiBubble, replyModel, metrics);
       showSteps(aiBubble, steps, ((performance.now()-started)/1000).toFixed(1));
       scroll();
       // 记录回答所用模型，让“继续”等简短追问可以沿用上一轮选择。
@@ -1112,4 +1114,90 @@ function toast(msg) {
     }
     toast('数据库连接失败，历史暂不保存');
   }
+})();
+
+
+// 硬件数据只在本机管理面板打开时读取。刷新状态保留尚未保存的选项。
+(() => {
+  const panel = ui('modelPanel');
+  const el = key => ui('mm-' + key);
+  const keys = ['fast','deep','context','keep'];
+  let recommendation, timer, busy = false;
+  const set = settings => keys.forEach(k => { el(k).value = settings[k]; });
+  const selected = () => ({fast:el('fast').value, deep:el('deep').value,
+    context:Number(el('context').value), keep:el('keep').value});
+  async function request(body) {
+    const r = await fetch(API_BASE + '/api/models', body ?
+      {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {cache:'no-store'});
+    const data = await r.json();
+    if (!r.ok) throw Error(data.detail || '读取失败');
+    return data;
+  }
+  function render(data, initial) {
+    const hw = data.hardware;
+    const cards = hw.cards.map(c => c.name + ' · 显存 ' + c.used + ' / ' + c.total + ' MiB');
+    el('hw').textContent = [hw.cpu + ' · ' + hw.threads + ' 线程',
+      hw.ram ? '内存可用 ' + hw.free + ' / ' + hw.ram + ' GiB' : '内存信息不可用',
+      ...(cards.length ? cards : ['未读到 NVIDIA 显存信息'])].join('\n');
+    el('running').textContent = '已加载 · ' + (data.running.map(r => r.name +
+      (r.vram == null ? '' : '（显存 ' + Math.round(r.vram/1048576) + ' MiB）') +
+      (r.context ? ' · 上下文 ' + r.context : '')).join('\n') || '暂无');
+    const prev = initial ? data.settings : selected();
+    for (const k of ['fast','deep']) {
+      el(k).replaceChildren(...data.installed.map(x => new Option(x.name + ' · ' +
+        (x.size/1073741824).toFixed(1) + ' GiB', x.name)));
+      if (!data.installed.some(x => x.name === prev[k])) {
+        el(k).prepend(new Option('未安装 · ' + (prev[k] || '请选择'), ''));
+        prev[k] = '';
+      }
+    }
+    set(prev);
+    const rec = recommendation = data.recommended;
+    el('apply').disabled = !rec;
+    el('tip').textContent = rec ? '建议日常用 ' + rec.fast + '，深度用 ' + rec.deep +
+      '，上下文 ' + rec.context + '。' + (rec.tight ? '日常模型也可能超出预算。' : '') +
+      (rec.mixed ? '深度模型可能需要借用系统内存。' : '') + '按文件大小估算。' : '请先在 Ollama 安装聊天模型。';
+    el('data').hidden = false;
+  }
+  async function refresh(initial=false) {
+    if (busy || !panel.open) return;
+    busy = true;
+    try {
+      const data = await request();
+      if (!panel.open) return;
+      render(data, initial || el('data').hidden);
+      el('status').textContent = '每 10 秒刷新 · ' + new Date().toLocaleTimeString();
+      el('save').disabled = !recommendation;
+    } catch(e) {
+      el('status').textContent = e.message;
+      el('save').disabled = true;
+    } finally { busy = false; }
+  }
+  ui('btn-models').onclick = () => {
+    if (!['localhost','127.0.0.1','[::1]'].includes(location.hostname))
+      return toast('请在运行星云纪的电脑上打开 http://127.0.0.1:8888 管理模型');
+    panel.showModal();
+    el('data').hidden = true;
+    el('save').disabled = true;
+    el('status').textContent = '正在读取本机资源和 Ollama 状态…';
+    refresh(true);
+    timer = setInterval(() => refresh(),10000);
+  };
+  panel.onclose = () => clearInterval(timer);
+  el('close').onclick = () => panel.close();
+  el('refresh').onclick = () => refresh();
+  el('apply').onclick = () => set(recommendation);
+  el('save').onclick = async () => {
+    if (busy) return toast('正在刷新，请稍后保存');
+    const cfg = selected();
+    if (!cfg.fast || !cfg.deep) return toast('请选择两个可用的模型，可选同一个');
+    busy = true;
+    el('save').disabled = true;
+    try {
+      await request(cfg);
+      panel.close();
+      toast('已保存，下一轮对话生效');
+    } catch(e) { el('status').textContent = e.message; }
+    finally { busy = false; el('save').disabled = false; }
+  };
 })();

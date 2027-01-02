@@ -342,7 +342,8 @@ def read_personality(conv_id):
         with conn.cursor() as cur:
             cur.execute("SELECT pref_key,pref_value FROM assistant_defaults")
             profile = {row["pref_key"]: json.loads(row["pref_value"]) for row in cur.fetchall()
-                       if row["pref_key"] in ("name", "ending", "each", "tone", *long_memory.LABELS)}
+                       if row["pref_key"] in ("name", "ending", "each", "tone", *long_memory.LABELS)
+                       or long_memory.record_key(row["pref_key"])}
             cur.execute(
                 "SELECT CASE WHEN CHAR_LENGTH(content) <= 40 THEN content ELSE '' END AS feedback "
                 "FROM messages WHERE conv_id=%s AND role='user' ORDER BY id DESC LIMIT 40", (conv_id,))
@@ -381,7 +382,10 @@ def save_turn(cid, question, answer, thinking, model, title, note, *, defaults=N
 
 def _write_defaults(cur, defaults):
     for key, value in sorted((defaults or {}).items()):
-        if key not in ("name", "ending", "each", "tone", *long_memory.LABELS):
+        if long_memory.record_key(key):
+            if value is not None and not long_memory.valid_record(key, value):
+                raise ValueError("无效经历或习惯")
+        elif key not in ("name", "ending", "each", "tone", *long_memory.LABELS):
             raise ValueError("不支持的偏好字段")
         if key in long_memory.LABELS and value is not None and not long_memory.valid(value):
             raise ValueError("无效长期记忆")

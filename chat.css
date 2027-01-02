@@ -96,3 +96,18 @@ body #input-area{padding:8px 12px calc(11px + env(safe-area-inset-bottom))}
 }
 @media(max-height:540px){.illustration,.empty p{display:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+#modelPanel{margin:auto;border:1px solid #e0ddec;border-radius:20px;width:min(590px,94vw);max-height:90vh;padding:22px;background:white;color:#2e2842;box-shadow:0 20px 80px #20113935;font:14px/1.65 system-ui;overflow:auto}
+#modelPanel::backdrop{background:#21194055}
+#modelPanel strong{font-size:19px}
+#modelPanel .mm-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#modelPanel .mm-box{background:#f5f4fc;border-radius:12px;padding:14px;margin:10px 0 18px;white-space:pre-line;overflow-wrap:anywhere}
+#mm-running{border-top:1px solid #e1dcf1;margin-top:8px;padding-top:8px}
+#modelPanel p,#mm-tip{font-size:13px;color:#625a78;margin:10px 0 15px;overflow-wrap:anywhere}
+#modelPanel .mm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#modelPanel button,#modelPanel select{font:inherit;border:1px solid #dcd6ef;border-radius:9px;padding:7px 10px;background:white;color:#544179;cursor:pointer}
+#modelPanel select{display:block;width:100%;margin-top:4px;color:#282239}
+#modelPanel button:hover{background:#f3efff}
+#modelPanel #mm-save{background:#6948b9;color:white;padding:8px 18px}
+#modelPanel button:disabled{opacity:.55;cursor:default}
+@media(max-width:540px){#modelPanel .mm-grid{grid-template-columns:1fr}#modelPanel{padding:16px}}

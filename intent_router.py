@@ -5,6 +5,7 @@ import urllib.request
 from dataclasses import dataclass
 
 import dialog_context
+import model_manager
 import assistant_tools
 import proxy_server as core
 import reply_logic as replies
@@ -43,8 +44,9 @@ def classify(question, history):
     """只向本机 Qwen 提交有限上下文，超时或非法类别交给规则处理。"""
     recent = [{"user": str(t.get("user") or "")[:120], "ai": str(t.get("ai") or "")[:80]}
               for t in history[-3:]]
+    cfg = model_manager.config(core)
     payload = {
-        "model": core.FAST_MODEL, "stream": False, "keep_alive": "30m",
+        "model": cfg["fast"], "stream": False, "keep_alive": model_manager.keep_alive(cfg["fast"], cfg),
         "system": ("只分类最新问题，不回答。只选一个大写字母。"
                    "A闲聊或直接答，B查计算机教材，C联网查时效事实，D难题推理，"
                    "E教材加推理，F联网加推理。省略主题的追问：G承接上文联网，"

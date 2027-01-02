@@ -80,12 +80,14 @@ def check():
     names = models()
     if names is None:
         raise RuntimeError("无法读取 Ollama 模型列表，请检查 11434 端口")
-    for label, model in (("日常", core.FAST_MODEL), ("深度思考", core.MODEL),
+    import model_manager
+    cfg = model_manager.config(core)
+    for label, model in (("日常", cfg["fast"]), ("深度思考", cfg["deep"]),
                          ("知识库", core.rag.EMBED_MODEL)):
         found = model in names or model + ":latest" in names
         log(f"{label}模型 {model} " + ("已安装" if found else "缺失，请检查模型目录"))
-    if core.FAST_MODEL not in names:
-        raise RuntimeError("缺少日常聊天模型，无法正常启动")
+    if cfg["fast"] not in names:
+        log("日常模型不可用，请打开网页中的模型管理选择已安装的模型")
     try:
         import db
         if not db.ping():

@@ -32,7 +32,9 @@ import intent_router
 import emotion
 import dialog_context
 import answer_review
+import task_planner
 import long_memory
+import model_manager as models
 import memory
 import reply_logic as replies
 import proxy_server as core  # noqa: E402
@@ -284,11 +286,40 @@ async def api_conversation_get(cid: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# 模型配置对整台机器生效，只允许从本机同源管理。
+def _local_admin(request):
+    if (not request.client or request.client.host not in ("127.0.0.1", "::1")
+            or request.url.hostname not in ("localhost", "127.0.0.1", "::1")
+            or request.headers.get("origin", str(request.base_url).rstrip("/")) != str(request.base_url).rstrip("/")):
+        raise HTTPException(403, "请在运行星云纪的电脑上通过 127.0.0.1 打开设置")
+
+
+@app.get("/api/models")
+def model_status(request: Request):
+    _local_admin(request)
+    try:
+        return models.overview(core)
+    except (OSError, KeyError, ValueError):
+        raise HTTPException(503, "无法读取本机 Ollama，请确认服务已启动")
+
+
+@app.put("/api/models")
+def model_save(request: Request, data: dict):
+    _local_admin(request)
+    try:
+        models.save(OLLAMA_URL, data)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except (OSError, KeyError):
+        raise HTTPException(503, "无法校验模型或保存配置，原设置保留")
+    return {"ok": True}
+
+
 # 个人设置面板只读取共享偏好，不向浏览器发送其他任务的反馈。
 @app.get("/api/preferences")
 def preferences_get():
     profile, _ = _db().read_personality("")
-    return {k: v for k, v in profile.items() if k not in long_memory.LABELS}
+    return {k: v for k, v in profile.items() if k in ("name", "ending", "each", "tone")}
 
 
 @app.put("/api/preferences")
@@ -435,7 +466,7 @@ async def api_conversation_reflect(cid: str):
 
     try:
         # 使用快速模型整理记忆，避免每次回顾都启动深度模型。
-        raw = await run_in_threadpool(core.ollama_generate, prompt, model=core.FAST_MODEL)
+        raw = await run_in_threadpool(core.ollama_generate, prompt, model=models.config(core)["fast"])
         text = json.loads(raw.decode("utf-8", "ignore")).get("response", "").strip()
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"总结生成失败: {e}")
@@ -478,13 +509,19 @@ async def api_chat_stream(request: Request):
         return JSONResponse(status_code=400, content={"error": "请求体不是合法 JSON"})
 
     # 按顺序读取任务偏好、选择模型、发送增量内容，最后保存完整问答。
-    def event_generator():
+    def event_generator(payload=data):
         # 同步生成器：内部是阻塞式 urllib 流式读取，
         # Starlette 会把同步迭代放到线程池中执行，不阻塞事件循环。
-        mode = data.get("mode", "auto")
-        question = (data.get("question") or "").strip()
-        prompt = data.get("prompt") or question
-        conv_id = str(data.get("conv_id") or "").strip() or None
+        mode = payload.get("mode", "auto")
+        question = (payload.get("question") or "").strip()
+        prompt = payload.get("prompt") or question
+        conv_id = str(payload.get("conv_id") or "").strip() or None
+        cfg = models.config(core)
+        stats = {}
+        # 路由保留原有的快慢角色，向 Ollama 发请求时再映射为这轮选中的模型。
+        roles = {cfg["deep"]: core.MODEL, cfg["fast"]: core.FAST_MODEL}
+        data = dict(payload, history=[dict(t, model=roles.get(t.get("model"), t.get("model")))
+                                      for t in payload.get("history") or []])
         style = replies.casual_style(question) if mode == "auto" else ""
         use_model = None
 
@@ -534,7 +571,7 @@ async def api_chat_stream(request: Request):
                 context = dialog_context.Context("review" if mood.event == "irony" else "reaction",
                                                  mood.hint())
             context_hint = context.hint if mode in ("auto", "local") else ""
-            tone = memory.style(defaults, feedback or history)
+            tone = memory.style(defaults, feedback or history, question)
             if correction:
                 command = "云云刚才算错了，重新核算是 " + agent.tools.calculate(correction).answer
                 tool_info = {"name": "calculator", "label": agent.LABELS["calculator"], "ok": True}
@@ -562,7 +599,15 @@ async def api_chat_stream(request: Request):
                 style += mood.hint()
             if command is None:
                 yield sse_frame({"type": "status", "content": "正在判断问题难度和所需资料…"})
-                plan = intent_router.plan(mode, data, question or prompt, style, context=context)
+                task = (task_planner.prepare(question, history)
+                        if mode in ("auto", "local") and not review and context.kind in ("", "continue", "accept")
+                        else None)
+                if task:
+                    route_data = dict(data, question=task.original)
+                    plan = intent_router.Plan("direct", core.route_by_rules(mode, route_data) or core.FAST_MODEL)
+                    context_hint = style = ""
+                else:
+                    plan = intent_router.plan(mode, data, question or prompt, style, context=context)
                 use_model = plan.model
                 if plan.source == "clarify":
                     command = plan.query
@@ -625,14 +670,16 @@ async def api_chat_stream(request: Request):
                 tone_only = (plan.source == "direct" and mode == "auto"
                              and (context.kind == "reaction" or mood.event == "irony")
                              and not (history and core.DEEP_CODE_RE.search(history[-1].get("user") or "")))
-                retry_allowed = core.allow_retry(data, use_model) and not tone_only
-                background = (long_memory.recall(review.question if review else question, defaults)
+                retry_allowed = core.allow_retry(route_data if task else data, use_model) and not tone_only and cfg["fast"] != cfg["deep"]
+                background = (long_memory.recall(task.original if task else review.question if review else question, defaults)
                               if plan.source in ("direct", "knowledge") else "")
-                def generate(model, retry=False):
+                def generate(model, retry=False, subtask=None):
+                    actual = models.resolve(model, cfg, core)
+                    stats.clear()
                     messages = replies.messages_for(
-                        core.model_desc(model), prefs.prompt((tone + "\n" + body).strip()),
+                        core.model_desc(actual), prefs.prompt((tone + "\n" + body).strip()),
                         "" if context.kind == "switch" else (conv.get("summary") if conv else data.get("summary")) or "",
-                        history, current, style,
+                        history, subtask or current, style,
                     )
                     if background:
                         messages[-1]["content"] += background
@@ -652,17 +699,27 @@ async def api_chat_stream(request: Request):
                         )
                     if context_hint and plan.source == "direct":
                         messages[0]["content"] += "\n" + context_hint
-                    pieces = replies.chat_chunks(OLLAMA_URL.rsplit("/", 1)[0] + "/chat",
-                                                  messages, model, None if model == core.MODEL else "30m")
+                    pieces = replies.chat_chunks(models.chat_url(OLLAMA_URL),
+                                                  messages, actual, models.keep_alive(actual, cfg),
+                                                  context=cfg["context"], stats=stats)
                     try:
                         yield from core.split_think(pieces)
                     finally:
                         if hasattr(pieces, "close"):
                             pieces.close()
 
-                yield sse_frame({"type": "status", "content": f"{use_model} 正在生成…"})
-                chunks = generate(use_model)
-                if evidence:
+                if task:
+                    def progress(message):
+                        return sse_frame({"type": "status", "content": message})
+                    answer, use_model, ok = yield from task_planner.run(
+                        task, generate, use_model, retry_allowed, core.MODEL, progress)
+                    tool_info = {"name": "planner", "label": "分步任务", "ok": ok}
+                    chunks = [("answer", answer)]
+                    stats.clear()  # 多次生成不能用最后一次的速度代表整轮。
+                else:
+                    yield sse_frame({"type": "status", "content": f"{models.resolve(use_model, cfg, core)} 正在生成…"})
+                    chunks = generate(use_model)
+                if not task and evidence:
                     # 网页回答先核对链接与引用，避免把错误草稿传到浏览器或写入数据库。
                     def checked_web(stream):
                         draft = []
@@ -684,7 +741,7 @@ async def api_chat_stream(request: Request):
                     if retry_allowed and (draft is None or replies.needs_deep(
                             "".join(t for k, t in draft if k == "answer"), question or prompt)):
                         use_model = core.MODEL
-                        yield sse_frame({"type":"status", "content":"正在用 DeepSeek R1 复核已有资料…"})
+                        yield sse_frame({"type":"status", "content":f"正在用 {cfg['deep']} 复核已有资料…"})
                         draft = yield from checked_web(generate(use_model, retry=True))
                     if draft is None:
                         excerpt_only = True
@@ -693,7 +750,7 @@ async def api_chat_stream(request: Request):
                         chunks = [("answer", search_agent.excerpts(evidence))]
                     else:
                         chunks = draft
-                elif review:
+                elif not task and review:
                     # 复核完成再发给前端，废弃的草稿不进入会话历史。
                     def check_review(stream):
                         try:
@@ -705,18 +762,18 @@ async def api_chat_stream(request: Request):
                     if retry_allowed and (problem or replies.needs_deep(draft, review.question)):
                         problem = problem or "未能核实结论"
                         use_model = core.MODEL
-                        yield sse_frame({"type": "status", "content": "正在用 DeepSeek R1 独立复核原题…"})
+                        yield sse_frame({"type": "status", "content": f"正在用 {cfg['deep']} 独立复核原题…"})
                         draft, problem = check_review(generate(use_model, retry=True))
                     if problem:
                         use_model = None
                         draft = "云云这次没能可靠核实原答案，暂时不能判断它是否正确。"
                     chunks = [("answer", draft)]
-                elif retry_allowed:
+                elif not task and retry_allowed:
                     checked = replies.probe_fast(chunks, question or prompt)
                     if checked is None:
                         chunks.close()
                         use_model = core.MODEL
-                        yield sse_frame({"type": "status", "content": "云云还没想清楚，正在用 DeepSeek R1 深度思考…"})
+                        yield sse_frame({"type": "status", "content": f"正在用 {cfg['deep']} 深度思考…"})
                         chunks = generate(use_model, retry=True)
                     else:
                         chunks = checked
@@ -735,6 +792,7 @@ async def api_chat_stream(request: Request):
                         yield sse_frame({"type": "token", "content": text})
 
             # 整理最终偏好和正文，让完成事件展示的回答与写入数据库的内容一致。
+            use_model = models.resolve(use_model, cfg, core)
             task_note = local.write(body)
             final_answer = "".join(answer_parts).strip()
             if not final_answer:
@@ -750,7 +808,10 @@ async def api_chat_stream(request: Request):
             # 落库：用户提问 + AI 回答（含思考链与模型名），并维护标题/时间
             if conv_id and question and final_answer and db is not None:
                 try:
-                    options = {"defaults": action.updates} if action and action.updates and defaults_ready else {}
+                    updates = long_memory.maintenance(defaults, question) if defaults_ready else {}
+                    if action and action.updates and defaults_ready:
+                        updates.update(action.updates)
+                    options = {"defaults": updates} if updates else {}
                     db.save_turn(conv_id, question, final_answer, final_thinking or None,
                                  use_model if command is None else None,
                                  _title_from(question), task_note if task_note != note else None, **options)
@@ -772,6 +833,7 @@ async def api_chat_stream(request: Request):
                     "persona_note": task_note,
                     "thinking": final_thinking,
                     "model": use_model if command is None else None,
+                    "performance": stats if use_model and command is None else None,
                     "conv_id": conv_id,
                 }
             )

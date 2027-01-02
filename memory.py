@@ -86,18 +86,19 @@ def effective(local, profile):
     )
 
 
-def style(profile, history):
+def style(profile, history, question=""):
     chosen = _TONES.get(profile.get("tone"), "")
     if chosen:
         return chosen
     # 未设置全局语气时，根据当前任务反复出现的明确反馈调整表达。
     cues = []
     for t in history[-40:]:
-        q = t.get("user") or ""
-        if re.fullmatch(r"(?:请|再|太长了[，, ]*)?(?:简短|简洁|精简|短)(?:点|一点|一些)[。！!]*|说重点|太啰嗦了", q):
-            cues.append("简洁")
-        elif re.fullmatch(r"(?:请|再)?(?:讲|说|写|解释)?(?:得)?(?:详细|具体)(?:点|一点|一些)[。！!]*|展开讲讲", q):
-            cues.append("详细")
-        elif re.fullmatch(r"(?:再|说话|语气)?(温柔|活泼|严谨)(?:点|一点|一些)[。！!]*", q):
-            cues.append(re.search("温柔|活泼|严谨", q)[0])
-    return _TONES[cues[-1]] if len(cues) >= 2 and cues[-1] == cues[-2] else ""
+        cue = long_memory.feedback_type(t.get("user") or "")
+        if cue:
+            cues.append(cue)
+    if long_memory.feedback_type(question) or re.search(
+            r"简短|简洁|详细|展开|具体点|严谨|温柔|活泼|一句话|只输出|不要参考|(?:别|不|忽略|禁止).{0,8}记忆", question):
+        return ""
+    if len(cues) >= 2 and cues[-1] == cues[-2]:
+        return _TONES[cues[-1]]
+    return _TONES.get(long_memory.learned(profile), "")
