@@ -147,6 +147,7 @@ def terms(text):
             tokens.add(word)
         else:
             tokens.update(word[i:i+2] for i in range(len(word)-1))
+            tokens.update(set(word) & set("栈树堆图锁"))
     return tokens - {"什么", "怎么", "如何", "的是", "是什", "么是", "为什", "这个", "一下", "介绍", "的区", "区别"}
 
 
@@ -159,6 +160,18 @@ def _refresh():
 
 
 # 合并关键词与余弦相似度的分数，按相关性返回前 top_k 个片段。
+def query_terms_for(query):
+    # 先断开提问套语，避免把“是多”“在哪”等跨词片段当作主题。
+    text = re.sub(r"什么是|为什么|是什么|是多少|多少|在哪|哪个|有没有|怎样|介绍一下|请问|怎么|如何|"
+                  r"帮我|讲讲|解释一下|请查一下|关于|的定义|学习一下|用知识库|查知识库|知识库里|知识库中",
+                  " ", query)
+    words = terms(text)
+    for symbol in "栈树堆图锁":
+        if not re.search(r"(?:^|[\s的和与及])" + symbol + r"(?:$|[\s的和与及？?。])", text):
+            words.discard(symbol)
+    return words
+
+
 def search(query: str, top_k: int = 3) -> list:
     """关键词立即检索新内容，向量服务可用时追加语义匹配。"""
     if not query.strip() or top_k <= 0:
@@ -166,19 +179,26 @@ def search(query: str, top_k: int = 3) -> list:
     rows = list(documents())
     if not rows:
         return []
-    query_terms = terms(re.sub(r"什么是|为什么|是什么|介绍一下|请问|怎么|如何", " ", query))
+    query_terms = query_terms_for(query)
     words = [terms(row["text"]) for row in rows]
     counts = Counter(t for section in words for t in section)
     weights = {t: math.log((len(rows)+1)/(counts[t]+1)) for t in query_terms if counts[t]}
+    if not weights:
+        return []
     try:
         vectors = read_vectors()
         qvec = ollama_embed(query)
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         vectors, qvec = {}, []
     scored = []
     missing = False
     for row, tokens in zip(rows, words):
         title = terms(" ".join(line for line in row["text"].splitlines() if line.startswith("#")))
+        # 先核实章节与问题有实质词汇交集，再用向量排序。纯正相似度不能证明命中。
+        shared = query_terms & tokens
+        if not shared or (len(shared) == 1 and len(query_terms) >= 4
+                          and not shared & title and not any(t.isascii() for t in shared)):
+            continue
         lexical = sum(w * (2 if t in title else 1) for t, w in weights.items() if t in tokens)
         lexical /= max(1, 2*sum(weights.values()))
         if lexical and not query_terms.intersection(title):

@@ -15,14 +15,12 @@ $cfgPath = Join-Path $dir 'db_config.json'
 $pyExe   = Join-Path $dir '.venv\Scripts\python.exe'
 
 function Find-MySql {
-    $candidates = @(
-        'C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe',
-        'C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe',
-        'C:\Program Files\MySQL\MySQL Server 9.0\bin\mysql.exe'
-    )
-    foreach ($p in $candidates) { if (Test-Path $p) { return $p } }
-    $c = Get-Command mysql.exe -ErrorAction SilentlyContinue
+    $c = Get-Command mysql.exe -CommandType Application -ErrorAction SilentlyContinue
     if ($c) { return $c.Source }
+    $install = Join-Path $env:ProgramFiles 'MySQL'
+    $client = Get-ChildItem -Path (Join-Path $install 'MySQL Server *\bin\mysql.exe') -File -ErrorAction SilentlyContinue |
+        Sort-Object FullName | Select-Object -First 1
+    if ($client) { return $client.FullName }
     return $null
 }
 

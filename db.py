@@ -50,7 +50,7 @@ def load_config() -> Dict[str, Any]:
 
 
 # 创建独立连接，字典游标让查询结果能按字段名读取。
-def get_conn():
+def get_conn(*, probe=False):
     """新建一个自动提交的字典游标连接；调用方负责 close()。"""
     cfg = load_config()
     return pymysql.connect(
@@ -62,13 +62,15 @@ def get_conn():
         charset=cfg["charset"],
         cursorclass=DictCursor,
         autocommit=True,
-        connect_timeout=5,
+        connect_timeout=2 if probe else 5,
+        read_timeout=2 if probe else None,
+        write_timeout=2 if probe else None,
     )
 
 
 # 用一次简单 SQL 检查连接是否可用，不写入业务表。
 def ping() -> bool:
-    conn = get_conn()
+    conn = get_conn(probe=True)
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT 1 AS ok")
@@ -260,6 +262,18 @@ def clear_messages(conv_id: str) -> int:
 # --------------------------------------------------------------------------- #
 # 消息
 # --------------------------------------------------------------------------- #
+def recent_for_reflection(conv_id: str):
+    """只读最近 12 条消息的角色和正文，保持原有的 6 轮上下文范围。"""
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT role, content FROM messages WHERE conv_id=%s "
+                        "ORDER BY id DESC LIMIT 12", (conv_id,))
+            return list(reversed(cur.fetchall()))
+    finally:
+        conn.close()
+
+
 # 按消息编号从小到大读取，使浏览器能还原对话顺序。
 def list_messages(conv_id: str) -> List[Dict[str, Any]]:
     conn = get_conn()

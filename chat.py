@@ -1,4 +1,4 @@
-﻿r"""
+r"""
 DeepSeek 本地 + LongCat 云端 双模式聊天
 =========================================
 零依赖版本，只用 Python 内置库，不用装任何东西。
@@ -9,15 +9,15 @@ DeepSeek 本地 + LongCat 云端 双模式聊天
 命令：/cloud 切云端 | /local 切本地 | /exit 退出
 """
 
-import os
 import json
 import urllib.request
 import urllib.error
+from local_settings import secret
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
 LONGCAT_URL = "https://api.longcat.chat/openai/v1/chat/completions"
 
-LONGCAT_API_KEY = os.environ.get("LONGCAT_API_KEY", "")
+LONGCAT_API_KEY = secret("LONGCAT_API_KEY")
 
 mode = "local"
 local_model = "deepseek-r1:7b"
@@ -55,6 +55,9 @@ def chat_local(prompt: str):
 # 使用云端对话接口发送问题。
 def chat_cloud(prompt: str):
     """云端 LongCat 流式输出"""
+    if not LONGCAT_API_KEY:
+        print("请先设置 LONGCAT_API_KEY")
+        return
     print("AI: ", end="", flush=True)
     try:
         for line in post_stream(LONGCAT_URL, {

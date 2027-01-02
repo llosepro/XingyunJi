@@ -102,7 +102,7 @@ def worker():
     import uvicorn
     import fastapi_server as api
     server = uvicorn.Server(uvicorn.Config(api.app, host=api.HOST, port=api.PORT,
-                                           access_log=False))
+                                           access_log=False, proxy_headers=False))
     def monitor():
         sys.stdin.buffer.read(1)
         server.should_exit = True
@@ -171,7 +171,8 @@ def supervise():
 
 
 def start():
-    for file in ("chat.html", "chat.css", "chat.app.js", "fastapi_server.py", "proxy_watchdog.bat"):
+    for file in ("chat.html", "chat.css", "chat.app.js", "fastapi_server.py", "proxy_watchdog.bat",
+                 "service_checks.py", "local_settings.py"):
         if not (ROOT / file).is_file():
             raise RuntimeError(f"项目缺少 {file}")
     if not running():

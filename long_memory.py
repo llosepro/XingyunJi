@@ -271,6 +271,9 @@ def maintenance(profile, question):
 def related_events(question, profile, selected):
     # 以当前提问和已命中的学习/项目资料为线索，最多关联一层，避免引入无关经历。
     def terms(text):
+        # 在构造双字词之前切分口语套话，防止“我们一起”留下“们一”。
+        text = re.sub(r"我们|一起|之前|上次|刚才|今天|昨天|这个|我的|帮我|完成了?|已经|"
+                      r"一个|记得|怎么|一下|什么|能否|请问|给我|讲讲|做了|解释|继续", " ", text)
         words = set(re.findall(r"[a-z][a-z0-9+#]*", text.lower()))
         for part in re.findall(r"[一-龥]{2,}", text):
             words.update(part[i:i+2] for i in range(len(part)-1))
@@ -281,13 +284,14 @@ def related_events(question, profile, selected):
     for value in selected.values():
         anchors.update(terms(value))
     events = _active(profile, "e")
+    event_tags = {k: terms(profile[k]) for k in events}
     for field in LABELS:
         v = profile.get(field)
-        if valid(v) and len(v) >= 2 and any(v in profile[k] and terms(profile[k]) & direct for k in events):
+        if valid(v) and len(v) >= 2 and any(v in profile[k] and event_tags[k] & direct for k in events):
             anchors.update(terms(v))
     ranked = []
     for k in events:
-        tags = terms(profile[k])
+        tags = event_tags[k]
         hits = len(tags & direct) * 2 + len(tags & anchors)
         if hits:
             age = max(0, time.time() - _stamp(k)) / _DAY

@@ -4,17 +4,17 @@ DeepSeek R1 本地模型 + 联网搜索
 功能：本地 Ollama 模型自动判断是否需要联网搜索，
       需要时调用博查搜索 API，把结果喂给模型总结回答。
 
-使用前启动 Ollama。可选环境变量 BOCHA_API_KEY 用于备用搜索。
+使用前先启动 Ollama。可选的博查密钥通过 CLI_BOCHA_API_KEY 或 BOCHA_API_KEY 提供。
 """
 
 import proxy_server as core
-import os
 import json
 import sys
+from local_settings import secret
 
 # ============ 配置 ============
 MODEL = "deepseek-r1:7b"
-BOCHA_API_KEY = os.environ.get("BOCHA_API_KEY", "")
+BOCHA_API_KEY = secret("CLI_BOCHA_API_KEY") or secret("BOCHA_API_KEY")
 
 
 # 复用主项目的网页搜索，并传入此脚本的配置。

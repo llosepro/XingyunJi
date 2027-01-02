@@ -123,7 +123,7 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_reflect(self):
         self.notes["a"] = "固定回复结尾：喵"
-        self.store.list_messages.return_value = [dict(role="user", content="我是学生"),
+        self.store.recent_for_reflection.return_value = [dict(role="user", content="我是学生"),
                                                  dict(role="assistant", content="不应参与总结")]
         with patch.object(server.core, "ollama_generate", return_value=json.dumps(
                 {"response": "【记忆总结】学生\n【本任务性格】叫用户队长"}).encode()) as generate:

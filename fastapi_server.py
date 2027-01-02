@@ -19,7 +19,7 @@ import uuid
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.middleware.cors import CORSMiddleware
+from service_checks import AccessGuard, dependencies
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 # 确保无论从哪个工作目录启动，都能导入同目录下的 proxy_server / rag
@@ -50,16 +50,8 @@ PORT = core.PORT
 CHAT_FILE = core.CHAT_FILE
 OLLAMA_URL = core.OLLAMA_URL
 
-app = FastAPI(title="星云纪", version="1.2.0", docs_url="/docs", redoc_url=None)
-
-# 公开版本默认通过本机同源页面访问
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://127.0.0.1:8888", "http://localhost:8888"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app = FastAPI(title="星云纪", version="1.2.1", docs_url="/docs", redoc_url=None)
+app.add_middleware(AccessGuard, host=HOST)
 
 
 # --------------------------------------------------------------------------- #
@@ -111,8 +103,12 @@ def sse_frame(event: dict) -> str:
 # --------------------------------------------------------------------------- #
 # 健康检查仅表示 Web 服务可响应，不测试数据库和模型。
 @app.get("/api/health")
-def api_health():
-    return {"ok": True, "service": "xingyunji"}
+def api_health(details: bool = False):
+    # 启动器只探测存活，依赖故障不应导致反复重启服务。
+    result = {"ok": True, "service": "xingyunji", "version": app.version}
+    if details:
+        result.update(dependencies(core, db))
+    return result
 
 
 # 首页和旧书签都直接打开日常助手，保留链接中的任务编号。
@@ -423,8 +419,8 @@ async def api_conversation_reflect(cid: str):
     if not conv:
         raise HTTPException(status_code=404, detail="会话不存在")
 
-    msgs = await run_in_threadpool(d.list_messages, cid)
-    recent = [m for m in msgs[-12:] if m["role"] == "user"
+    msgs = await run_in_threadpool(d.recent_for_reflection, cid)
+    recent = [m for m in msgs if m["role"] == "user"
               and replies.preference_command(m["content"]) is None
               and not memory.is_control(m["content"]) and emotion.event(m["content"]) in ("", "support")]
     if not recent:
@@ -961,7 +957,7 @@ def main():
         f"星云纪 FastAPI 服务启动: 监听 {HOST}:{PORT} "
         f"（本机 http://127.0.0.1:{PORT}，接口文档 http://127.0.0.1:{PORT}/docs）"
     )
-    uvicorn.run(app, host=HOST, port=PORT, log_level="info")
+    uvicorn.run(app, host=HOST, port=PORT, log_level="info", proxy_headers=False)
 
 
 if __name__ == "__main__":

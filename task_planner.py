@@ -14,6 +14,7 @@ _ACTION = re.compile(r"明确|确定|算|求值|介绍|分析|解释|讲|说|列
 _OP = re.compile(r"(?:把|将|用)?(?:上一步的?|刚才的?|这个|所得)?(?:结果|答案|数值)?\s*((?:加上?|减去?|乘以?|除以?|[+*/×÷-])\s*[-+]?\d+(?:\.\d+)?)")
 _SKIP = re.compile(r"翻译|逐字|照抄|复述|只输出|只返回|只要结果|不要分步|不要拆|只给答案|只用一句|只说一句|取消计划|https?://|[“”「」\x60]|(?:先别|不要先)|搜索|上网|联网|现在几点|今天几号")
 _LIMIT = 5
+_NUMBER = re.compile(r"(?:计算|算|取|求值)?\s*([+-]?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?)")
 _RETRY = re.compile(r"(?:请)?(?:重试|再试一次)(?:这一步|本步|当前步骤)?[吧。！! ]*")
 _HEADER = re.compile(r"^【第(\d+)/(\d+)步】(?: 第\d+天)?(【本步未完成】)?$", re.M)
 
@@ -83,7 +84,8 @@ def parse(question):
             return None
     if len(parts) > _LIMIT or not all(p.strip() for p in parts):
         return None
-    if not (_ACTION.search(parts[0]) or tools.expression(parts[0]) or staged):
+    if not (_ACTION.search(parts[0]) or tools.expression(parts[0]) or staged
+            or (_NUMBER.fullmatch(parts[0]) and _OP.fullmatch(parts[1]))):
         return None
     if not all(_ACTION.search(p) or tools.expression(p) or _OP.fullmatch(p)
                or p.startswith(("按", "明确", "确定")) for p in parts[1:]):
@@ -138,10 +140,13 @@ def prepare(question, history):
 def calculate(task, index):
     # 复算前序算式，无须解析或信任历史回答中的数值。
     expr = None
-    for step in task.steps[:index+1]:
+    for pos, step in enumerate(task.steps[:index+1]):
         independent = tools.expression(step)
         operation = _OP.fullmatch(step)
-        if independent:
+        literal = _NUMBER.fullmatch(step)
+        if literal and (pos == 0 or not operation):
+            expr = literal[1]
+        elif independent:
             expr = independent
         elif operation and expr:
             expr = tools.expression("(" + expr + ")" + operation[1])

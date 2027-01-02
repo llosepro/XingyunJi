@@ -35,6 +35,11 @@ class Planner(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(d["model"])
         self.chat.assert_not_called()
 
+    async def test_initial_number_chain(self):
+        await self.ask("每次一步，先算10，再减去2")
+        self.assertIn(" = 8", (await self.ask("继续"))["answer"])
+        self.chat.assert_not_called()
+
     async def test_progress(self):
         first = await self.ask("每次一步，先算12+3，再乘4，最后减7")
         self.assertNotIn(" = 60", first["answer"])

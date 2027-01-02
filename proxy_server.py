@@ -10,6 +10,7 @@ import re
 import os
 import rag
 import reply_logic
+from local_settings import bind_address, secret
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
 MODEL = "deepseek-r1:7b"      # 深度推理：代码 / 报错 / 算法 / 难题，较慢
@@ -17,11 +18,11 @@ FAST_MODEL = "qwen2.5:3b"     # 日常快速：闲聊 / 知识库 / 联网摘要
 
 PORT = 8888
 # 监听地址：0.0.0.0 允许同一局域网的手机/其他设备访问；Ollama(11434) 仍只在本机，不直接对外
-HOST = os.environ.get("PROXY_HOST", "127.0.0.1")
+HOST = bind_address()
 CHAT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat.html")
 
 
-BOCHA_API_KEY = os.environ.get("BOCHA_API_KEY", "")
+BOCHA_API_KEY = secret("BOCHA_API_KEY")
 BOCHA_URL = "https://api.bochaai.com/v1/web-search"
 
 
