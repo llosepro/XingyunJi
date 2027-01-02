@@ -50,7 +50,7 @@ PORT = core.PORT
 CHAT_FILE = core.CHAT_FILE
 OLLAMA_URL = core.OLLAMA_URL
 
-app = FastAPI(title="星云纪", docs_url="/docs", redoc_url=None)
+app = FastAPI(title="星云纪", version="1.2.0", docs_url="/docs", redoc_url=None)
 
 # 公开版本默认通过本机同源页面访问
 app.add_middleware(
